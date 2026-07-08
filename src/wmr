@@ -1,0 +1,62 @@
+#!/bin/bash
+
+set -uo pipefail
+
+# Check if a branch name was provided
+if [ -z "${1:-}" ]; then
+  echo "Usage: $0 <branch-name>"
+  echo ""
+  echo "Creates a separate git worktree for the branch, based on the current"
+  echo "master, with the branch's changes applied as a patch. Run it again in"
+  echo "another terminal with a different branch to review several branches of"
+  echo "the same project side-by-side."
+  echo ""
+  echo "Worktrees are created under:"
+  echo "  \${PMR_WORKTREE_DIR:-<repo>/../<repo>-worktrees}/<branch>"
+  exit 1
+fi
+
+BRANCH="$1"
+
+REPO_ROOT=$(git rev-parse --show-toplevel)
+REPO_NAME=$(basename "$REPO_ROOT")
+WORKTREE_BASE="${PMR_WORKTREE_DIR:-${REPO_ROOT%/*}/${REPO_NAME}-worktrees}"
+mkdir -p "$WORKTREE_BASE"
+
+SAFE_NAME="${BRANCH//\//-}"
+WT_PATH="$WORKTREE_BASE/$SAFE_NAME"
+
+echo "Fetching and updating master..."
+git -C "$REPO_ROOT" fetch origin master
+
+echo "Fetching the remote branch..."
+git -C "$REPO_ROOT" fetch origin "$BRANCH"
+
+# Remove any pre-existing worktree for this branch so we start fresh
+if git -C "$REPO_ROOT" worktree list --porcelain | grep -qxF "worktree $WT_PATH"; then
+  echo "Removing existing worktree at $WT_PATH..."
+  git -C "$REPO_ROOT" worktree remove --force "$WT_PATH"
+fi
+
+echo "Creating worktree at $WT_PATH (based on origin/master)..."
+git -C "$REPO_ROOT" worktree add --detach "$WT_PATH" origin/master
+
+echo "Applying patch..."
+BASE=$(git -C "$REPO_ROOT" merge-base origin/master "origin/$BRANCH")
+if ! git -C "$REPO_ROOT" diff --binary "$BASE".."origin/$BRANCH" | git -C "$WT_PATH" apply --index --3way --verbose; then
+  echo ""
+  echo "ERROR: Failed to apply patch for branch '$BRANCH'"
+  echo "Merge base: $BASE"
+  echo ""
+  echo "Files that failed to apply:"
+  git -C "$REPO_ROOT" diff --binary "$BASE".."origin/$BRANCH" | git -C "$WT_PATH" apply --check 2>&1 | grep "^error:" || true
+  echo ""
+  echo "This usually means the target files have diverged. You may need to resolve conflicts manually."
+  echo "Worktree left in place for inspection: $WT_PATH"
+  exit 1
+fi
+
+echo ""
+echo "Worktree ready: $WT_PATH"
+echo "Entering worktree (type 'exit' to return)..."
+cd "$WT_PATH" && exec "${SHELL:-/bin/bash}"

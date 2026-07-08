@@ -29,3 +29,6 @@ echo "Creating and applying patch from $BASE to $PR_BRANCH..."
 git diff --binary "$BASE".."$PR_BRANCH" | git apply --index
 
 echo "Patch from PR #$PR_NUMBER applied successfully."
+
+echo "Deleting local branch '$PR_BRANCH'..."
+git branch -D "$PR_BRANCH"
