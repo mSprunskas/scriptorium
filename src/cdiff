@@ -1,0 +1,61 @@
+#!/usr/bin/env php
+<?php
+
+$dir = getcwd();
+
+$master = json_decode(file_get_contents($dir . '/composer-master.lock'), true);
+$current = json_decode(file_get_contents($dir . '/composer.lock'), true);
+
+$mapPackages = function ($packages) {
+    $result = [];
+    foreach ($packages as $package) {
+        $result[$package['name']] = $package['version'];
+    }
+    return $result;
+};
+
+$currentPackages = $mapPackages($current['packages']);
+$masterPackages = $mapPackages($master['packages']);
+
+$updated = [];
+$added = [];
+$removed = [];
+
+foreach ($masterPackages as $package => $version) {
+    if (!isset($currentPackages[$package])) {
+        $removed[$package] = $version;
+    }
+}
+
+foreach ($currentPackages as $package => $version) {
+    if (!isset($masterPackages[$package])) {
+        $added[$package] = $version;
+        continue;
+    }
+
+    $masterVersion = $masterPackages[$package];
+    if ($masterVersion !== $version) {
+        $updated[$package] = [$masterVersion, $version];
+    }
+}
+
+ksort($removed);
+echo 'Removed:' . PHP_EOL;
+foreach ($removed as $package => $version) {
+    echo sprintf('- %s:%s', $package, $version) . PHP_EOL;
+}
+echo PHP_EOL;
+
+ksort($added);
+echo 'Added:' . PHP_EOL;
+foreach ($added as $package => $version) {
+    echo sprintf('+ %s:%s', $package, $version) . PHP_EOL;
+}
+echo PHP_EOL;
+
+ksort($updated);
+echo 'Changed:' . PHP_EOL;
+foreach ($updated as $package => $versions) {
+    echo sprintf(' %s %s -> %s', $package, $versions[0], $versions[1]) . PHP_EOL;
+}
+
