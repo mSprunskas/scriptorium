@@ -3,7 +3,25 @@
 
 $dir = getcwd();
 
-$master = json_decode(file_get_contents($dir . '/composer-master.lock'), true);
+$resolveBaseLock = function ($dir) {
+    $candidates = glob($dir . '/composer-*.lock');
+    if (count($candidates) === 0) {
+        throw new RuntimeException('No composer-*.lock file found in ' . $dir);
+    }
+    if (count($candidates) > 1) {
+        throw new RuntimeException(sprintf(
+            'Multiple composer-*.lock files found in %s: %s',
+            $dir,
+            implode(', ', array_map('basename', $candidates))
+        ));
+    }
+
+    return $candidates[0];
+};
+
+$baseLock = $resolveBaseLock($dir);
+
+$master = json_decode(file_get_contents($baseLock), true);
 $current = json_decode(file_get_contents($dir . '/composer.lock'), true);
 
 $mapPackages = function ($packages) {
@@ -17,9 +35,26 @@ $mapPackages = function ($packages) {
 $currentPackages = $mapPackages($current['packages']);
 $masterPackages = $mapPackages($master['packages']);
 
-$updated = [];
+$upgraded = [];
+$downgraded = [];
 $added = [];
 $removed = [];
+
+$normalizeVersion = function ($version) {
+    return ltrim((string) $version, 'vV');
+};
+
+$isDowngrade = function ($from, $to) use ($normalizeVersion) {
+    $from = $normalizeVersion($from);
+    $to = $normalizeVersion($to);
+
+    // dev branches (dev-master, 1.2.x-dev) are not meaningfully comparable
+    if (strpos($from, 'dev-') === 0 || strpos($to, 'dev-') === 0) {
+        return false;
+    }
+
+    return version_compare($to, $from, '<');
+};
 
 foreach ($masterPackages as $package => $version) {
     if (!isset($currentPackages[$package])) {
@@ -35,7 +70,11 @@ foreach ($currentPackages as $package => $version) {
 
     $masterVersion = $masterPackages[$package];
     if ($masterVersion !== $version) {
-        $updated[$package] = [$masterVersion, $version];
+        if ($isDowngrade($masterVersion, $version)) {
+            $downgraded[$package] = [$masterVersion, $version];
+        } else {
+            $upgraded[$package] = [$masterVersion, $version];
+        }
     }
 }
 
@@ -53,9 +92,16 @@ foreach ($added as $package => $version) {
 }
 echo PHP_EOL;
 
-ksort($updated);
-echo 'Changed:' . PHP_EOL;
-foreach ($updated as $package => $versions) {
+ksort($upgraded);
+echo 'Upgraded:' . PHP_EOL;
+foreach ($upgraded as $package => $versions) {
+    echo sprintf(' %s %s -> %s', $package, $versions[0], $versions[1]) . PHP_EOL;
+}
+echo PHP_EOL;
+
+ksort($downgraded);
+echo 'Downgraded:' . PHP_EOL;
+foreach ($downgraded as $package => $versions) {
     echo sprintf(' %s %s -> %s', $package, $versions[0], $versions[1]) . PHP_EOL;
 }
 
