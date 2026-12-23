@@ -1,4 +1,5 @@
 #!/bin/bash
+set -eo pipefail
 
 # Check if a PR number was provided
 if [ -z "$1" ]; then
